@@ -1,163 +1,191 @@
-"""
-Ultimate AI Video Agent V3
-Project management and project memory.
-"""
+from __future__ import annotations
 
 import json
+import os
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 
-PROJECTS_DIR = Path("projects")
-
-
 class ProjectManager:
-    """Create, save, load and update video projects."""
+    """JSON-based project storage with atomic writes and UUID validation."""
 
-    def __init__(self, storage_dir: str | Path = PROJECTS_DIR):
-        self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(self, projects_dir: str | Path | None = None):
+        if projects_dir is None:
+            projects_dir = Path(__file__).resolve().parent / "projects"
+
+        self.projects_dir = Path(projects_dir).expanduser().resolve()
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _validate_id(project_id: str) -> str:
+        try:
+            return str(uuid.UUID(str(project_id)))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Invalid project ID. A valid UUID is required.") from exc
+
+    def _project_path(self, project_id: str) -> Path:
+        safe_id = self._validate_id(project_id)
+        path = (self.projects_dir / f"{safe_id}.json").resolve()
+
+        if path.parent != self.projects_dir:
+            raise ValueError("Invalid project path.")
+
+        return path
+
+    def _atomic_write(self, path: Path, data: dict[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                suffix=".tmp",
+                prefix=f".{path.stem}_",
+                dir=str(path.parent),
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+                json.dump(data, temp_file, ensure_ascii=False, indent=2)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+
+            os.replace(temp_path, path)
+
+        finally:
+            if temp_path and temp_path.exists():
+                temp_path.unlink(missing_ok=True)
+
+    def save_project(
+        self,
+        project_id: str | None = None,
+        data: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """
+        Save a project.
+
+        Supports:
+          save_project(data={...})
+          save_project(project_id, data)
+          save_project(data={...}, project_id=...)
+        """
+        payload = dict(data or {})
+
+        if project_id is None:
+            project_id = payload.get("project_id")
+
+        if project_id is None:
+            project_id = str(uuid.uuid4())
+        else:
+            project_id = self._validate_id(project_id)
+
+        existing = {}
+        path = self._project_path(project_id)
+
+        if path.exists():
+            existing = self.load_project(project_id)
+
+        now = self._now()
+        payload.update(kwargs)
+        payload["project_id"] = project_id
+        payload["created_at"] = existing.get("created_at", payload.get("created_at", now))
+        payload["updated_at"] = now
+
+        self._atomic_write(path, payload)
+        return payload
 
     def create_project(
         self,
-        topic: str,
-        language: str = "English",
-        visual_style: str | None = None,
-        platform: str = "YouTube",
-        aspect_ratio: str = "9:16",
-        duration_seconds: int = 60,
-        country: str = "USA",
+        name: str,
+        description: str = "",
+        settings: dict[str, Any] | None = None,
+        topic: str | None = None,
+        project_id: str | None = None,
+        **extra: Any,
     ) -> dict[str, Any]:
-        """Create a new video production project."""
+        if not str(name).strip():
+            raise ValueError("Project name cannot be empty.")
 
-        if not topic.strip():
-            raise ValueError("Project topic cannot be empty.")
-
-        project_id = str(uuid.uuid4())
-
-        project = {
-            "project_id": project_id,
-            "topic": topic,
-            "language": language,
-            "visual_style": visual_style,
-            "platform": platform,
-            "aspect_ratio": aspect_ratio,
-            "duration_seconds": duration_seconds,
-            "country": country,
+        data = {
+            "name": str(name).strip(),
+            "description": description,
+            "topic": topic or "",
+            "settings": settings or {},
             "status": "created",
-            "script": None,
-            "scenes": [],
-            "assets": [],
-            "created_at": self._timestamp(),
-            "updated_at": self._timestamp(),
+            "progress": 0,
+            "assets": {},
         }
-
-        self.save_project(project)
-        return project
-
-    def save_project(self, project: dict[str, Any]) -> None:
-        """Save project data as JSON."""
-
-        project_id = project.get("project_id")
-
-        if not project_id:
-            raise ValueError("Project ID is required.")
-
-        project["updated_at"] = self._timestamp()
-
-        file_path = self._project_path(project_id)
-
-        with file_path.open("w", encoding="utf-8") as file:
-            json.dump(
-                project,
-                file,
-                indent=4,
-                ensure_ascii=False,
-            )
+        data.update(extra)
+        return self.save_project(project_id=project_id, data=data)
 
     def load_project(self, project_id: str) -> dict[str, Any]:
-        """Load a project using its ID."""
+        path = self._project_path(project_id)
 
-        file_path = self._project_path(project_id)
+        if not path.is_file():
+            raise FileNotFoundError(f"Project not found: {project_id}")
 
-        if not file_path.exists():
-            raise FileNotFoundError(
-                f"Project not found: {project_id}"
-            )
+        try:
+            with path.open("r", encoding="utf-8") as file:
+                data = json.load(file)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Project file is corrupted: {project_id}") from exc
 
-        with file_path.open("r", encoding="utf-8") as file:
-            return json.load(file)
+        if not isinstance(data, dict):
+            raise ValueError(f"Invalid project data: {project_id}")
+
+        return data
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        return self.load_project(project_id)
 
     def update_project(
         self,
         project_id: str,
-        updates: dict[str, Any],
+        updates: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
-        """Update selected project fields."""
-
         project = self.load_project(project_id)
+        changes = dict(updates or {})
+        changes.update(kwargs)
 
-        protected_fields = {
-            "project_id",
-            "created_at",
-        }
+        # These fields are managed by the storage layer.
+        changes.pop("project_id", None)
+        changes.pop("created_at", None)
+        changes.pop("updated_at", None)
 
-        for key, value in updates.items():
-            if key not in protected_fields:
-                project[key] = value
-
-        self.save_project(project)
-        return project
+        project.update(changes)
+        return self.save_project(project_id=project_id, data=project)
 
     def list_projects(self) -> list[dict[str, Any]]:
-        """Return summaries of saved projects."""
-
         projects = []
 
-        for file_path in self.storage_dir.glob("*.json"):
+        for path in sorted(self.projects_dir.glob("*.json")):
             try:
-                with file_path.open("r", encoding="utf-8") as file:
-                    project = json.load(file)
-
-                projects.append({
-                    "project_id": project.get("project_id"),
-                    "topic": project.get("topic"),
-                    "status": project.get("status"),
-                    "created_at": project.get("created_at"),
-                    "updated_at": project.get("updated_at"),
-                })
-
+                with path.open("r", encoding="utf-8") as file:
+                    data = json.load(file)
+                if isinstance(data, dict):
+                    projects.append(data)
             except (OSError, json.JSONDecodeError):
+                # Ignore unreadable project files; diagnostics can report them.
                 continue
 
-        return sorted(
-            projects,
-            key=lambda item: item.get("updated_at") or "",
-            reverse=True,
-        )
+        projects.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
+        return projects
 
     def delete_project(self, project_id: str) -> bool:
-        """Delete a saved project."""
+        path = self._project_path(project_id)
 
-        file_path = self._project_path(project_id)
+        if not path.is_file():
+            raise FileNotFoundError(f"Project not found: {project_id}")
 
-        if not file_path.exists():
-            return False
-
-        file_path.unlink()
+        path.unlink()
         return True
-
-    def _project_path(self, project_id: str) -> Path:
-        """Build a safe project file path."""
-
-        safe_id = str(uuid.UUID(project_id))
-        return self.storage_dir / f"{safe_id}.json"
-
-    @staticmethod
-    def _timestamp() -> str:
-        """Return current UTC timestamp."""
-
-        return datetime.now(timezone.utc).isoformat()
         
