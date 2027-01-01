@@ -42,4 +42,34 @@ jobs:
       - name: Run Unit Tests
         run: |
           python -m unittest discover -v
+
+      - name: Generate Zero-Cost Demo MP4
+        run: |
+          python - <<'PY'
+          import asyncio
+          from production_pipeline import ProductionPipeline
+
+          result = asyncio.run(
+              ProductionPipeline(output_dir="outputs").run_zero_cost(
+                  topic="Why small habits compound over time",
+                  project_id="free_demo_video",
+                  aspect_ratio="9:16",
+                  duration=30,
+                  fps=30,
+              )
+          )
+          print(result)
+          if not result.get("success"):
+              raise SystemExit("Demo MP4 generation or quality check failed")
+          PY
+
+      - name: Upload Demo MP4 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-cost-demo-mp4
+          path: |
+            outputs/free_demo_video.mp4
+            outputs/free_demo_video_report.json
+          if-no-files-found: error
+          retention-days: 7
           
