@@ -184,7 +184,7 @@ class ProductionPipeline:
             mixed_audio = await self._call(
                 audio_manager.mix_audio,
                 voice_path=voice_path,
-                output_path=str(work_dir / "mixed_audio.wav"),
+                output_path=str(work_dir / "mixed_audio.m4a"),
                 background_music_path=options.get("background_music_path"),
                 sound_effects=options.get("sound_effects"),
             )
