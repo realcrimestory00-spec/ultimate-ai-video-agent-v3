@@ -420,7 +420,8 @@ class ProductionPipeline:
                 raise RuntimeError(stderr.decode(errors="replace")[-3000:])
             scene_paths.append(str(clip_path))
 
-        # Build a short English narration with the free offline eSpeak NG voice.
+        # Generate natural American English narration with Microsoft's free
+        # Edge Neural TTS voice. This needs internet access but no API key.
         narration_lines = [
             f"Have you ever wondered about {topic.strip()}?",
             f"Start with the basics. Understand what {topic.strip()} really means.",
@@ -432,18 +433,18 @@ class ProductionPipeline:
         narration_text = " ".join(narration_lines)
         narration_file = work_dir / "narration.txt"
         narration_file.write_text(narration_text, encoding="utf-8")
-        voice_path = work_dir / "narration.wav"
-        espeak = shutil.which("espeak-ng") or shutil.which("espeak")
-        if not espeak:
-            raise RuntimeError("Free offline voice engine eSpeak NG is missing.")
+        voice_path = work_dir / "narration.mp3"
+        edge_tts = shutil.which("edge-tts")
+        if not edge_tts:
+            raise RuntimeError("The free Edge Neural TTS engine is missing. Install requirements.txt.")
         voice_process = await asyncio.create_subprocess_exec(
-            espeak, "-v", "en-us", "-s", "158", "-w", str(voice_path),
-            narration_text, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            edge_tts, "--voice", "en-US-GuyNeural", "--rate=+0%",
+            "--text", narration_text, "--write-media", str(voice_path),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         _, voice_stderr = await voice_process.communicate()
-        if voice_process.returncode != 0 or not voice_path.exists():
-            raise RuntimeError(voice_stderr.decode(errors="replace")[-2000:])
+        if voice_process.returncode != 0 or not voice_path.exists() or voice_path.stat().st_size < 1000:
+            raise RuntimeError(voice_stderr.decode(errors="replace")[-3000:])
 
         editor = self._dependency("editor", "video_editor", "VideoEditor")
         joined = await self._call(
@@ -514,7 +515,7 @@ class ProductionPipeline:
             "mode": "zero_cost_offline",
             "topic": topic,
             "visual_type": "text-card slides with burned-in captions",
-            "audio": "offline eSpeak NG American English voice",
+            "audio": "Microsoft Edge Neural TTS en-US-GuyNeural (free, internet required)",
             "captions": str(srt_path),
             "narration": str(voice_path),
             "final_video": str(exported),
