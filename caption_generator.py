@@ -222,6 +222,32 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         return str(output)
 
+    def generate_captions(
+        self,
+        narration: str,
+        duration_seconds: float,
+        output_dir: str = "outputs/captions",
+        style_name: str = "white_yellow",
+        words_per_caption: int = 5,
+    ) -> dict[str, Any]:
+        """Generate both SRT and ASS captions and return their paths."""
+        segments = self.create_subtitle_segments(
+            narration=narration,
+            duration_seconds=duration_seconds,
+            words_per_caption=words_per_caption,
+        )
+        directory = Path(output_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        srt_path = self.generate_srt(segments, str(directory / "captions.srt"))
+        ass_path = self.generate_ass(
+            segments, str(directory / "captions.ass"), style_name=style_name
+        )
+        return {
+            "srt_path": srt_path,
+            "ass_path": ass_path,
+            "segments_count": len(segments),
+        }
+
     @staticmethod
     def _escape_ass_text(text: str) -> str:
         """Escape special ASS subtitle characters."""
