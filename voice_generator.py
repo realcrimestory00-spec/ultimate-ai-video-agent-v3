@@ -7,6 +7,8 @@ Uses the Google Gemini TTS API.
 """
 
 import asyncio
+import io
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -81,11 +83,23 @@ Do not add words that are not present in the supplied text.
         )
 
         audio_data = self._extract_audio(response)
+        mime_type = self._extract_audio_mime_type(response)
+        if mime_type and "wav" in mime_type.lower():
+            wav_data = audio_data
+        else:
+            # Gemini TTS returns raw PCM; wrap it in a valid WAV container.
+            sample_rate = 24000
+            channels = 1
+            sample_width = 2
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav_file:
+                wav_file.setnchannels(channels)
+                wav_file.setsampwidth(sample_width)
+                wav_file.setframerate(sample_rate)
+                wav_file.writeframes(audio_data)
+            wav_data = buffer.getvalue()
 
-        await asyncio.to_thread(
-            destination.write_bytes,
-            audio_data,
-        )
+        await asyncio.to_thread(destination.write_bytes, wav_data)
 
         if not destination.exists() or destination.stat().st_size == 0:
             raise RuntimeError("Voice audio file was not saved.")
@@ -100,6 +114,16 @@ Do not add words that are not present in the supplied text.
             "file_size_bytes": destination.stat().st_size,
             "audio_format": "WAV",
         }
+
+    @staticmethod
+    def _extract_audio_mime_type(response: Any) -> str | None:
+        for candidate in getattr(response, "candidates", []) or []:
+            content = getattr(candidate, "content", None)
+            for part in getattr(content, "parts", []) or []:
+                inline_data = getattr(part, "inline_data", None)
+                if inline_data and inline_data.data:
+                    return getattr(inline_data, "mime_type", None)
+        return None
 
     @staticmethod
     def _extract_audio(response: Any) -> bytes:
