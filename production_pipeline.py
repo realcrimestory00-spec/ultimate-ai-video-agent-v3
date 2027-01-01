@@ -420,26 +420,103 @@ class ProductionPipeline:
                 raise RuntimeError(stderr.decode(errors="replace")[-3000:])
             scene_paths.append(str(clip_path))
 
+        # Build a short English narration with the free offline eSpeak NG voice.
+        narration_lines = [
+            f"Have you ever wondered about {topic.strip()}?",
+            f"Start with the basics. Understand what {topic.strip()} really means.",
+            "Look beyond the surface. Ask what causes it and why it matters.",
+            "Check reliable information. Separate facts from assumptions.",
+            "The key lesson is to stay curious and think clearly.",
+            "Follow for more practical explainers. Keep learning every day.",
+        ]
+        narration_text = " ".join(narration_lines)
+        narration_file = work_dir / "narration.txt"
+        narration_file.write_text(narration_text, encoding="utf-8")
+        voice_path = work_dir / "narration.wav"
+        espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+        if not espeak:
+            raise RuntimeError("Free offline voice engine eSpeak NG is missing.")
+        voice_process = await asyncio.create_subprocess_exec(
+            espeak, "-v", "en-us", "-s", "158", "-w", str(voice_path),
+            narration_text, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, voice_stderr = await voice_process.communicate()
+        if voice_process.returncode != 0 or not voice_path.exists():
+            raise RuntimeError(voice_stderr.decode(errors="replace")[-2000:])
+
         editor = self._dependency("editor", "video_editor", "VideoEditor")
         joined = await self._call(
             editor.concatenate_scenes,
             scene_paths=scene_paths,
             output_path=str(work_dir / "joined.mp4"),
         )
+
+        # Burn timed captions and fit the voice track to the requested duration.
+        srt_path = work_dir / "captions.srt"
+        def srt_time(seconds: float) -> str:
+            milliseconds = int(round(seconds * 1000))
+            hours, remainder = divmod(milliseconds, 3600000)
+            minutes, remainder = divmod(remainder, 60000)
+            whole_seconds, millis = divmod(remainder, 1000)
+            return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+        caption_blocks = []
+        for index, line in enumerate(narration_lines):
+            start_time = duration * index / len(narration_lines)
+            end_time = duration * (index + 1) / len(narration_lines)
+            caption_blocks.append(
+                f"{index + 1}\\n{srt_time(start_time)} --> {srt_time(end_time)}\\n{line}"
+            )
+        srt_path.write_text("\\n\\n".join(caption_blocks) + "\\n", encoding="utf-8")
+
+        voiced_path = work_dir / "voiced.mp4"
+        audio_command = [
+            ffmpeg, "-y", "-i", str(joined), "-i", str(voice_path),
+            "-filter_complex", f"[1:a]apad,atrim=duration={duration}[a]",
+            "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "128k", "-t", str(duration),
+            "-movflags", "+faststart", str(voiced_path),
+        ]
+        audio_process = await asyncio.create_subprocess_exec(
+            *audio_command, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, audio_stderr = await audio_process.communicate()
+        if audio_process.returncode != 0:
+            raise RuntimeError(audio_stderr.decode(errors="replace")[-3000:])
+
+        subtitled_path = work_dir / "subtitled.mp4"
+        subtitle_filter_path = str(srt_path.resolve()).replace("\\\\", "/").replace(":", "\\\\:")
+        subtitle_command = [
+            ffmpeg, "-y", "-i", str(voiced_path),
+            "-vf", f"subtitles='{subtitle_filter_path}':force_style='FontName=DejaVu Sans,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=90'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+            "-c:a", "copy", "-movflags", "+faststart", str(subtitled_path),
+        ]
+        subtitle_process = await asyncio.create_subprocess_exec(
+            *subtitle_command, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, subtitle_stderr = await subtitle_process.communicate()
+        if subtitle_process.returncode != 0:
+            raise RuntimeError(subtitle_stderr.decode(errors="replace")[-3000:])
+
         final_path = str(self.output_dir / f"{self.project_id}.mp4")
         exported = await self._call(
             editor.export_video,
-            video_path=str(joined),
+            video_path=str(subtitled_path),
             output_path=final_path,
             fps=fps,
         )
         checker = self._dependency("quality", "quality_checker", "VideoQualityChecker")
-        quality = checker.check(str(exported), aspect_ratio=aspect_ratio, require_audio=False)
+        quality = checker.check(str(exported), aspect_ratio=aspect_ratio, require_audio=True)
         self.results = {
             "mode": "zero_cost_offline",
             "topic": topic,
-            "visual_type": "animated text-card slides",
-            "audio": "none",
+            "visual_type": "text-card slides with burned-in captions",
+            "audio": "offline eSpeak NG American English voice",
+            "captions": str(srt_path),
+            "narration": str(voice_path),
             "final_video": str(exported),
             "quality": quality,
         }
