@@ -465,9 +465,9 @@ class ProductionPipeline:
             start_time = duration * index / len(narration_lines)
             end_time = duration * (index + 1) / len(narration_lines)
             caption_blocks.append(
-                f"{index + 1}\\n{srt_time(start_time)} --> {srt_time(end_time)}\\n{line}"
+                f"{index + 1}\n{srt_time(start_time)} --> {srt_time(end_time)}\n{line}"
             )
-        srt_path.write_text("\\n\\n".join(caption_blocks) + "\\n", encoding="utf-8")
+        srt_path.write_text("\n\n".join(caption_blocks) + "\n", encoding="utf-8")
 
         voiced_path = work_dir / "voiced.mp4"
         audio_command = [
