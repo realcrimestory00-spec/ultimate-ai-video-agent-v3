@@ -16,23 +16,20 @@ from google import genai
 from google.genai import types
 
 from config import settings
+from gemini_client import build_genai_client
 
 
 class VoiceGenerator:
     """Generate spoken audio using a compatible Gemini TTS model."""
 
     def __init__(self):
-        if not settings.GOOGLE_API_KEY:
-            raise ValueError(
-                "GOOGLE_API_KEY is missing. Configure your private .env file."
-            )
-
-        self.client = genai.Client(
-            api_key=settings.GOOGLE_API_KEY
+        # TTS has an independent backend, region and model configuration.
+        self.client = build_genai_client(
+            backend=settings.GOOGLE_TTS_BACKEND or settings.GOOGLE_API_BACKEND,
+            location=settings.GOOGLE_TTS_LOCATION,
+            api_version=settings.GOOGLE_TTS_API_VERSION,
         )
-
-        # Keep configurable because model availability varies by account.
-        self.model = "gemini-2.5-flash-preview-tts"
+        self.model = settings.GOOGLE_TTS_MODEL
 
     async def generate_voice(
         self,
