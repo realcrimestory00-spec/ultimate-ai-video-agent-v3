@@ -1,157 +1,100 @@
-from fastapi import APIRouter, HTTPException
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
-from typing import Any, Dict, Optional
 
 from project_manager import ProjectManager
 
 
-router = APIRouter(prefix="/api", tags=["AI Video Agent"])
-
+router = APIRouter(prefix="/api", tags=["Projects"])
 project_manager = ProjectManager()
 
 
 class ProjectCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=150)
+    name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
-    settings: Dict[str, Any] = Field(default_factory=dict)
+    topic: str = ""
+    settings: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProjectUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    settings: Optional[Dict[str, Any]] = None
+    name: str | None = None
+    description: str | None = None
+    topic: str | None = None
+    settings: dict[str, Any] | None = None
+    status: str | None = None
+    progress: int | None = Field(default=None, ge=0, le=100)
+    assets: dict[str, Any] | None = None
 
 
-@router.get("/status")
-async def api_status():
-    return {
-        "success": True,
-        "service": "Ultimate AI Video Agent V3",
-        "status": "online",
-        "message": "API is running."
-    }
+def _raise_project_error(exc: Exception) -> None:
+    if isinstance(exc, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if isinstance(exc, FileNotFoundError):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="An unexpected project storage error occurred.",
+    ) from exc
 
 
-@router.post("/projects")
-async def create_project(request: ProjectCreateRequest):
+@router.post("/projects", status_code=status.HTTP_201_CREATED)
+def create_project(request: ProjectCreateRequest):
     try:
-        project = project_manager.create_project(
+        return project_manager.create_project(
             name=request.name,
             description=request.description,
+            topic=request.topic,
             settings=request.settings,
         )
-
-        return {
-            "success": True,
-            "project": project,
-        }
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
-        )
+    except (ValueError, FileNotFoundError) as exc:
+        _raise_project_error(exc)
 
 
 @router.get("/projects")
-async def list_projects():
+def list_projects():
     try:
-        projects = project_manager.list_projects()
-
-        return {
-            "success": True,
-            "projects": projects,
-        }
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
-        )
+        return {"projects": project_manager.list_projects()}
+    except (ValueError, FileNotFoundError) as exc:
+        _raise_project_error(exc)
 
 
 @router.get("/projects/{project_id}")
-async def get_project(project_id: str):
+def get_project(project_id: str):
     try:
-        project = project_manager.load_project(project_id)
-
-        if not project:
-            raise HTTPException(
-                status_code=404,
-                detail="Project not found.",
-            )
-
-        return {
-            "success": True,
-            "project": project,
-        }
-
-    except HTTPException:
-        raise
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
-        )
+        return project_manager.get_project(project_id)
+    except (ValueError, FileNotFoundError) as exc:
+        _raise_project_error(exc)
 
 
-@router.put("/projects/{project_id}")
-async def update_project(
-    project_id: str,
-    request: ProjectUpdateRequest,
-):
+@router.patch("/projects/{project_id}")
+def update_project(project_id: str, request: ProjectUpdateRequest):
     try:
         updates = request.model_dump(exclude_unset=True)
-
-        project = project_manager.update_project(
-            project_id,
-            updates,
-        )
-
-        if not project:
-            raise HTTPException(
-                status_code=404,
-                detail="Project not found.",
-            )
-
-        return {
-            "success": True,
-            "project": project,
-        }
-
-    except HTTPException:
-        raise
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
-        )
+        return project_manager.update_project(project_id, updates)
+    except (ValueError, FileNotFoundError) as exc:
+        _raise_project_error(exc)
 
 
 @router.delete("/projects/{project_id}")
-async def delete_project(project_id: str):
+def delete_project(project_id: str):
     try:
-        result = project_manager.delete_project(project_id)
-
-        if not result:
-            raise HTTPException(
-                status_code=404,
-                detail="Project not found.",
-            )
-
+        project_manager.delete_project(project_id)
         return {
             "success": True,
+            "project_id": project_id,
             "message": "Project deleted successfully.",
         }
-
-    except HTTPException:
-        raise
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
-        )
+    except (ValueError, FileNotFoundError) as exc:
+        _raise_project_error(exc)
         
