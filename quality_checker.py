@@ -174,9 +174,15 @@ class VideoQualityChecker:
         fps = report["fps"]
 
         checks["video_exists"] = True
+        min_width, min_height = self.min_width, self.min_height
+        if aspect_ratio == "16:9":
+            min_width, min_height = max(self.min_width, 1280), min(self.min_height, 720)
+        elif aspect_ratio == "1:1":
+            min_width = min_height = min(self.min_width, self.min_height)
+
         checks["valid_resolution"] = (
-            width >= self.min_width
-            and height >= self.min_height
+            width >= min_width
+            and height >= min_height
         )
         checks["valid_duration"] = (
             duration >= self.min_duration
@@ -293,3 +299,7 @@ if __name__ == "__main__":
         print("Quality check failed:", str(error))
         raise SystemExit(1)
         
+
+
+# Backwards-compatible public class name.
+QualityChecker = VideoQualityChecker
