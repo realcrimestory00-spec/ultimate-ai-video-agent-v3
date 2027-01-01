@@ -19,6 +19,18 @@ class ProjectCreateRequest(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProductionRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=2000)
+    visual_style: str = Field(..., min_length=1, max_length=200)
+    country: str = "USA"
+    language: str = "English"
+    voice_accent: str = "American English"
+    aspect_ratio: str = "9:16"
+    duration: int = Field(default=60, ge=1, le=3600)
+    platform: str = "YouTube Shorts"
+    custom_instructions: str = ""
+
+
 class ProjectUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -98,3 +110,28 @@ def delete_project(project_id: str):
     except (ValueError, FileNotFoundError) as exc:
         _raise_project_error(exc)
         
+
+
+@router.post("/production/run")
+async def run_production(request: ProductionRequest):
+    """Start a production run and return its final result or stage error."""
+    from production_pipeline import ProductionPipeline
+
+    pipeline = ProductionPipeline()
+    result = await pipeline.run_async(
+        topic=request.topic,
+        visual_style=request.visual_style,
+        country=request.country,
+        language=request.language,
+        voice_accent=request.voice_accent,
+        aspect_ratio=request.aspect_ratio,
+        duration=request.duration,
+        platform=request.platform,
+        custom_instructions=request.custom_instructions,
+    )
+    if not result.get("success"):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=result,
+        )
+    return result
