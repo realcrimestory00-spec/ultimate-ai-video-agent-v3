@@ -292,12 +292,35 @@ class ProductionPipeline:
                 "errors": self.errors,
             }
 
-    def run(self, topic: str | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
-        """Synchronous wrapper for scripts and command-line use."""
+    def run(self, topic: str | dict[str, Any] | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
+        """Synchronous wrapper; accepts either topic/style or a legacy config dict."""
+        legacy_config = isinstance(topic, dict)
+        if legacy_config:
+            config = dict(topic)
+            config.update(kwargs)
+            topic = config.pop("topic", None)
+            visual_style = config.pop("visual_style", config.pop("style", visual_style))
+            kwargs = config
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self.run_async(topic, visual_style, **kwargs))
+            try:
+                return asyncio.run(self.run_async(topic, visual_style, **kwargs))
+            except (ValueError, TypeError) as exc:
+                if not legacy_config:
+                    raise
+                self.errors = [{"stage": "validation", "error": str(exc)}]
+                self.results = {}
+                self.project_id = None
+                report_path = self._save_report("failed")
+                return {
+                    "success": False,
+                    "status": "failed",
+                    "error": str(exc),
+                    "report_path": report_path,
+                    "results": {},
+                    "errors": self.errors,
+                }
         raise RuntimeError("Use 'await run_async(...)' from an async application.")
 
     def create_video(self, topic: str | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
