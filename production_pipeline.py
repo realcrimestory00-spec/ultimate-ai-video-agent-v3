@@ -20,6 +20,33 @@ class PipelineError(RuntimeError):
 class ProductionPipeline:
     """Run script → storyboard → voice/video → edit → quality control."""
 
+    METHOD_ALIASES = {
+        "script": ("generate_script", "create_script"),
+        "storyboard": ("generate_storyboard", "create_storyboard"),
+        "character": ("create_character", "create_character_profile", "generate_character_profile", "build_character_profile"),
+        "voice": ("generate_voice", "generate_speech", "create_voice"),
+        "video": ("generate_scene", "generate_video", "create_video"),
+        "audio": ("mix_audio", "combine_audio", "create_audio_mix"),
+        "captions": ("generate_captions", "create_captions", "generate_subtitles"),
+        "editor": ("concatenate_scenes", "export_video", "edit_video", "assemble_video"),
+    }
+
+    @staticmethod
+    def _invoke(method: Any, context: dict[str, Any]) -> Any:
+        """Synchronous signature-aware invocation helper retained for integrations."""
+        signature = inspect.signature(method)
+        accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
+        supplied = context if accepts_kwargs else {k: v for k, v in context.items() if k in signature.parameters}
+        missing = [
+            name for name, p in signature.parameters.items()
+            if p.default is inspect.Parameter.empty
+            and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            and name not in supplied
+        ]
+        if missing:
+            raise PipelineError(f"{method.__qualname__} requires arguments: {missing}")
+        return method(**supplied)
+
     def __init__(self, output_dir: str = "outputs", dependencies: dict[str, Any] | None = None):
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -87,8 +114,9 @@ class ProductionPipeline:
 
     async def run_async(
         self,
-        topic: str,
-        visual_style: str,
+        topic: str | None = None,
+        visual_style: str | None = None,
+        reference_video_path: str | None = None,
         project_id: str | None = None,
         country: str = "USA",
         language: str = "English",
@@ -101,6 +129,12 @@ class ProductionPipeline:
         run_quality_check: bool = True,
         **options: Any,
     ) -> dict[str, Any]:
+        if not topic and not reference_video_path:
+            raise ValueError("Provide a topic or a reference video path.")
+        if topic and reference_video_path:
+            raise ValueError("Choose either topic or reference video, not both.")
+        if reference_video_path:
+            raise ValueError("Reference-video mode is not yet connected to the production pipeline.")
         if not topic or not topic.strip():
             raise ValueError("A non-empty topic is required.")
         if not visual_style or not visual_style.strip():
@@ -258,7 +292,7 @@ class ProductionPipeline:
                 "errors": self.errors,
             }
 
-    def run(self, topic: str, visual_style: str, **kwargs: Any) -> dict[str, Any]:
+    def run(self, topic: str | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """Synchronous wrapper for scripts and command-line use."""
         try:
             asyncio.get_running_loop()
@@ -266,6 +300,6 @@ class ProductionPipeline:
             return asyncio.run(self.run_async(topic, visual_style, **kwargs))
         raise RuntimeError("Use 'await run_async(...)' from an async application.")
 
-    def create_video(self, topic: str, visual_style: str, **kwargs: Any) -> dict[str, Any]:
+    def create_video(self, topic: str | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """Backward-compatible alias for run()."""
         return self.run(topic, visual_style, **kwargs)
