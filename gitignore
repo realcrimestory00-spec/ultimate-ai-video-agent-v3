@@ -1,68 +1,52 @@
-
-# Environment variables and secrets
+# Environment and secret files (keep .env.example tracked)
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+service-account*.json
+credentials*.json
 
-# Python cache
+# Python bytecode, packaging, and test caches
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
 # Virtual environments
+.venv/
 venv/
 env/
-.venv/
+ENV/
 
-# IDE settings
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Operating system files
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Generated video and audio files
+# Generated runtime workspaces, projects, and media assets
 outputs/
-generated/
+projects/
 temp/
-tmp/
 *.mp4
 *.mov
 *.mkv
 *.webm
-*.mp3
 *.wav
+*.mp3
+*.m4a
 *.aac
-*.flac
-
-# Generated images
-*.png
-*.jpg
-*.jpeg
-*.webp
+*.srt
+*.ass
 
 # Logs
 *.log
 logs/
 
-# Test and coverage files
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Build and distribution
-build/
-dist/
-*.egg-info/
-
-# Local databases
-*.db
-*.sqlite
-*.sqlite3
-
-# Temporary FFmpeg files
-ffmpeg_concat_list.txt
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
