@@ -326,3 +326,130 @@ class ProductionPipeline:
     def create_video(self, topic: str | None = None, visual_style: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """Backward-compatible alias for run()."""
         return self.run(topic, visual_style, **kwargs)
+
+
+    async def run_zero_cost(
+        self,
+        topic: str,
+        project_id: str | None = None,
+        aspect_ratio: str = "9:16",
+        duration: int = 30,
+        fps: int = 30,
+    ) -> dict[str, Any]:
+        """Create a real text-card MP4 locally without any API or paid service."""
+        import shutil
+        import subprocess
+        import textwrap
+        from PIL import Image, ImageDraw, ImageFont
+
+        if not topic or not topic.strip():
+            raise ValueError("A non-empty topic is required.")
+        if aspect_ratio not in ("9:16", "16:9"):
+            raise ValueError("aspect_ratio must be 9:16 or 16:9.")
+        if duration < 5 or duration > 300:
+            raise ValueError("duration must be between 5 and 300 seconds.")
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("FFmpeg is required. Install it and retry.")
+
+        self.project_id = project_id or datetime.now().strftime("zero_cost_%Y%m%d_%H%M%S")
+        self.results = {}
+        self.errors = []
+        work_dir = self.output_dir / self.project_id
+        work_dir.mkdir(parents=True, exist_ok=True)
+        width, height = (1080, 1920) if aspect_ratio == "9:16" else (1920, 1080)
+
+        # Honest, topic-led storyboard: no fabricated facts or external model claims.
+        cards = [
+            ("THE BIG QUESTION", f"What should you understand about {topic.strip()}?"),
+            ("START WITH THE BASICS", f"First, define {topic.strip()} clearly. What does it mean, and why does it matter?"),
+            ("LOOK CLOSER", f"The important part is not just the surface. Examine the causes, context, and consequences of {topic.strip()}."),
+            ("WHAT TO REMEMBER", f"Separate verified information from assumptions. Check reliable sources before accepting a claim about {topic.strip()}."),
+            ("THE TAKEAWAY", f"A better understanding of {topic.strip()} starts with curiosity, evidence, and clear thinking."),
+            ("KEEP LEARNING", "Follow for more clear, practical explainers. Save this video and share it with someone who may find it useful."),
+        ]
+        try:
+            font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+            bold_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+            title_font = ImageFont.truetype(bold_path, max(36, width // 20))
+            body_font = ImageFont.truetype(font_path, max(28, width // 30)) 
+        except Exception:
+            title_font = ImageFont.load_default()
+            body_font = ImageFont.load_default()
+
+        scene_paths = []
+        per_scene = duration / len(cards)
+        for index, (heading, body) in enumerate(cards, 1):
+            image = Image.new("RGB", (width, height), (10, 14, 24))
+            draw = ImageDraw.Draw(image)
+            # Subtle horizontal bands provide depth without external image assets.
+            for y in range(height):
+                shade = int(12 + 18 * y / height)
+                draw.line((0, y, width, y), fill=(shade, shade + 3, shade + 12))
+            margin = int(width * 0.09)
+            draw.rounded_rectangle(
+                (margin, int(height * 0.18), width - margin, int(height * 0.82)),
+                radius=36, outline=(190, 155, 85), width=4
+            )
+            draw.text((margin + 35, int(height * 0.25)), f"01 / 06  •  {index:02d}", font=body_font, fill=(205, 175, 115))
+            title_y = int(height * 0.34)
+            draw.text((margin + 35, title_y), heading, font=title_font, fill=(255, 220, 150))
+            max_chars = max(18, int(width / max(18, width // 24)))
+            wrapped = textwrap.fill(body, width=max_chars)
+            draw.multiline_text(
+                (margin + 35, title_y + int(height * 0.12)),
+                wrapped, font=body_font, fill=(245, 247, 250),
+                spacing=18
+            )
+            draw.text((margin + 35, int(height * 0.75)), "ZERO-COST VIDEO • TEXT-BASED VISUALS", font=body_font, fill=(160, 170, 190))
+            png_path = work_dir / f"card_{index:02d}.png"
+            image.save(png_path)
+            clip_path = work_dir / f"scene_{index:02d}.mp4"
+            command = [
+                ffmpeg, "-y", "-loop", "1", "-i", str(png_path),
+                "-t", f"{per_scene:.3f}", "-r", str(fps),
+                "-vf", f"scale={width}:{height},format=yuv420p",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                "-an", str(clip_path)
+            ]
+            process = await asyncio.create_subprocess_exec(
+                *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            _, stderr = await process.communicate()
+            if process.returncode != 0:
+                raise RuntimeError(stderr.decode(errors="replace")[-3000:])
+            scene_paths.append(str(clip_path))
+
+        editor = self._dependency("editor", "video_editor", "VideoEditor")
+        joined = await self._call(
+            editor.concatenate_scenes,
+            scene_paths=scene_paths,
+            output_path=str(work_dir / "joined.mp4"),
+        )
+        final_path = str(self.output_dir / f"{self.project_id}.mp4")
+        exported = await self._call(
+            editor.export_video,
+            video_path=str(joined),
+            output_path=final_path,
+            fps=fps,
+        )
+        checker = self._dependency("quality", "quality_checker", "VideoQualityChecker")
+        quality = checker.check(str(exported), aspect_ratio=aspect_ratio, require_audio=False)
+        self.results = {
+            "mode": "zero_cost_offline",
+            "topic": topic,
+            "visual_type": "animated text-card slides",
+            "audio": "none",
+            "final_video": str(exported),
+            "quality": quality,
+        }
+        if not quality.get("passed"):
+            self.errors = [{"stage": "quality", "error": str(quality.get("failed_checks"))}]
+            report_path = self._save_report("failed")
+            return {"success": False, "status": "failed", "final_video": str(exported), "quality": quality, "report_path": report_path}
+        report_path = self._save_report("completed")
+        return {
+            "success": True, "status": "completed", "project_id": self.project_id,
+            "final_video": str(exported), "report_path": report_path,
+            "results": self.results, "errors": []
+        }
