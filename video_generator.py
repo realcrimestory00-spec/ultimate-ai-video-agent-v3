@@ -17,21 +17,20 @@ from google import genai
 from google.genai import types
 
 from config import settings
+from gemini_client import build_genai_client
 
 
 class VideoGenerator:
     """Generate video clips through the Google Veo API."""
 
     def __init__(self):
-        if not settings.GOOGLE_API_KEY:
-            raise ValueError(
-                "GOOGLE_API_KEY is missing. Configure your private .env file."
-            )
-
-        self.client = genai.Client(
-            api_key=settings.GOOGLE_API_KEY
+        # Video generation has its own backend, project, region and API version.
+        # Veo 3.1 is normally accessed through Vertex AI with ADC credentials.
+        self.client = build_genai_client(
+            backend=settings.GOOGLE_VIDEO_BACKEND,
+            location=settings.GOOGLE_VIDEO_LOCATION,
+            api_version=settings.GOOGLE_VIDEO_API_VERSION,
         )
-
         self.model = settings.GOOGLE_VIDEO_MODEL
 
     async def generate_scene(
@@ -48,8 +47,16 @@ class VideoGenerator:
         if not prompt.strip():
             raise ValueError("Video prompt cannot be empty.")
 
-        if duration_seconds <= 0:
-            raise ValueError("Duration must be positive.")
+        if duration_seconds not in (4, 6, 8):
+            raise ValueError(
+                "Veo 3.1 scene duration must be 4, 6, or 8 seconds."
+            )
+        if aspect_ratio not in ("9:16", "16:9"):
+            raise ValueError("Veo 3.1 supports 9:16 or 16:9 aspect ratios.")
+        if resolution not in ("720p", "1080p", "4k"):
+            raise ValueError("Resolution must be 720p, 1080p, or 4k.")
+        if resolution == "4k" and "veo-3.1-generate" not in self.model:
+            raise ValueError("4k output requires veo-3.1-generate-001.")
 
         destination = Path(output_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
