@@ -8,6 +8,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -101,15 +102,18 @@ class VideoEditor:
 
         output.parent.mkdir(parents=True, exist_ok=True)
 
-        list_file = self.output_dir / "ffmpeg_concat_list.txt"
-
         lines = []
 
         for scene in scene_paths:
             safe_path = str(Path(scene).resolve()).replace("'", "'\\''")
             lines.append(f"file '{safe_path}'")
 
-        list_file.write_text("\n".join(lines), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".txt",
+            prefix="ffmpeg_concat_", dir=output.parent, delete=False
+        ) as handle:
+            handle.write("\n".join(lines))
+            list_file = Path(handle.name)
 
         command = [
             self.ffmpeg,
@@ -126,7 +130,10 @@ class VideoEditor:
             str(output),
         ]
 
-        await self._run(command)
+        try:
+            await self._run(command)
+        finally:
+            list_file.unlink(missing_ok=True)
 
         return str(output)
 
